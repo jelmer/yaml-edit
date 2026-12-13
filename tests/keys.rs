@@ -1228,6 +1228,11 @@ fn renamed_explicit_key_keeps_layout() {
             "{? # note\n  &a old: 1, x: *a}\n",
             "{? # note\n  &a z: 1, x: *a}\n",
         ),
+        // The comment on the anchor line stays, and the anchor is written once.
+        (
+            "{? # first\r\n  &a # second\r\n  old: 1}",
+            "{? # first\r\n  &a # second\r\n  z: 1}",
+        ),
         ("? - a\n\nc: d\n", "? z\n\nc: d\n"),
         ("? - a\n\n: b\nc: d\n", "? z\n\n: b\nc: d\n"),
         ("? x: 1\n\n# c\nc: d\n", "? z\n\n# c\nc: d\n"),
@@ -1258,6 +1263,7 @@ fn renamed_explicit_key_keeps_layout() {
         "{? # note\n&a z: 1}\n",
         "{? # note\n  &a !!str z: 1}\n",
         "{? # note\n  &a z: 1, x: *a}\n",
+        "{? # first\r\n  &a # second\r\n  z: 1}",
     ] {
         assert_valid(expected);
     }

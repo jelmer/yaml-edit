@@ -1147,7 +1147,8 @@ impl Mapping {
     /// The old key's anchor stays; failing that the key takes `anchor`, or
     /// the anchor before a `new_key` node where it was copied from. An
     /// anchor that follows a comment on the `?` line stays on the content
-    /// line, after that comment.
+    /// line, after that comment, once. A comment between that anchor and
+    /// the key stays there too.
     /// Returns whether one of those anchors went before the key's content.
     fn rebuild_key(
         builder: &mut GreenNodeBuilder,
@@ -1208,10 +1209,13 @@ impl Mapping {
         }
         // On a line of its own, only a block sequence may start at the
         // column of the `?`; anything else has to be indented past it.
-        let mut lines = comment_lines.unwrap_or_default();
-        if let Some(cut) = anchor_after_comment {
-            lines = &lines[..cut];
-        }
+        // Tokens from the anchor through the key keep the anchor once and
+        // the comment that follows it (`&a # second`).
+        let full = comment_lines.unwrap_or_default();
+        let (mut lines, after_anchor) = match anchor_after_comment {
+            Some(cut) => (&full[..cut], &full[cut..]),
+            None => (full, &full[full.len()..]),
+        };
         let line_indent = match lines.last() {
             Some(t) if t.kind() == SyntaxKind::INDENT => {
                 lines = &lines[..lines.len() - 1];
@@ -1236,8 +1240,16 @@ impl Mapping {
             builder.token(SyntaxKind::INDENT.into(), text);
         }
         if anchor_after_comment.is_some() {
-            if let Some(anchor) = &anchor {
-                builder.token(SyntaxKind::ANCHOR.into(), anchor);
+            let separates = after_anchor.iter().any(|t| {
+                matches!(
+                    t.kind(),
+                    SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE | SyntaxKind::INDENT
+                )
+            });
+            for t in after_anchor {
+                builder.token(t.kind().into(), t.text());
+            }
+            if !separates {
                 builder.token(SyntaxKind::WHITESPACE.into(), " ");
             }
         }

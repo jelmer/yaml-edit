@@ -1145,7 +1145,10 @@ impl Mapping {
     /// new KEY if the content was on that line too.
     ///
     /// The old key's anchor stays; failing that the key takes `anchor`, or
-    /// the anchor before a `new_key` node where it was copied from.
+    /// the anchor before a `new_key` node where it was copied from. An
+    /// anchor that follows a comment on the `?` line stays on the content
+    /// line, after that comment, once. A comment between that anchor and
+    /// the key stays there too.
     /// Returns whether one of those anchors went before the key's content.
     fn rebuild_key(
         builder: &mut GreenNodeBuilder,
@@ -1189,17 +1192,30 @@ impl Mapping {
         let comment_after = comment
             .filter(|_| comment_lines.is_none())
             .map(|i| rest[i].text().to_string());
+        // `{? # note\n  &a old: 1}` puts the anchor on the content line.
+        // The tokens after the comment include it. Writing it before the
+        // comment as well leaves two anchors on the key.
+        let anchor_after_comment = comment_lines
+            .and_then(|lines| lines.iter().position(|t| t.kind() == SyntaxKind::ANCHOR));
         let (old_anchor, tag) = key_annotations(old);
         let anchor = old_anchor
             .or_else(|| anchor.map(str::to_string))
             .or_else(|| new_key.value_node().and_then(|n| source_anchor_text(&n)));
-        if let Some(anchor) = &anchor {
-            builder.token(SyntaxKind::ANCHOR.into(), anchor);
-            builder.token(SyntaxKind::WHITESPACE.into(), " ");
+        if anchor_after_comment.is_none() {
+            if let Some(anchor) = &anchor {
+                builder.token(SyntaxKind::ANCHOR.into(), anchor);
+                builder.token(SyntaxKind::WHITESPACE.into(), " ");
+            }
         }
         // On a line of its own, only a block sequence may start at the
         // column of the `?`; anything else has to be indented past it.
-        let mut lines = comment_lines.unwrap_or_default();
+        // Tokens from the anchor through the key keep the anchor once and
+        // the comment that follows it (`&a # second`).
+        let full = comment_lines.unwrap_or_default();
+        let (mut lines, after_anchor) = match anchor_after_comment {
+            Some(cut) => (&full[..cut], &full[cut..]),
+            None => (full, &full[full.len()..]),
+        };
         let line_indent = match lines.last() {
             Some(t) if t.kind() == SyntaxKind::INDENT => {
                 lines = &lines[..lines.len() - 1];
@@ -1212,7 +1228,9 @@ impl Mapping {
         let deeper = " ".repeat(indent + 2);
         let line_indent = match line_indent {
             Some(text) if block_sequence || text.len() > indent => Some(text),
-            _ if comment_lines.is_some() && !block_sequence => Some(deeper.as_str()),
+            _ if comment_lines.is_some() && !block_sequence && anchor_after_comment.is_none() => {
+                Some(deeper.as_str())
+            }
             other => other,
         };
         for t in lines {
@@ -1220,6 +1238,20 @@ impl Mapping {
         }
         if let Some(text) = line_indent {
             builder.token(SyntaxKind::INDENT.into(), text);
+        }
+        if anchor_after_comment.is_some() {
+            let separates = after_anchor.iter().any(|t| {
+                matches!(
+                    t.kind(),
+                    SyntaxKind::WHITESPACE | SyntaxKind::NEWLINE | SyntaxKind::INDENT
+                )
+            });
+            for t in after_anchor {
+                builder.token(t.kind().into(), t.text());
+            }
+            if !separates {
+                builder.token(SyntaxKind::WHITESPACE.into(), " ");
+            }
         }
         match tag.and_then(|tag| retagged_key(&tag, new_key, flow)) {
             Some(tagged) => super::build_key_content(builder, &tagged, indent, flow),

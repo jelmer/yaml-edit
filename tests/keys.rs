@@ -1217,6 +1217,22 @@ fn renamed_explicit_key_keeps_layout() {
         ("? # c\n  - a\n: b\n", "? # c\n  z\n: b\n"),
         ("?  # c\n: b\n", "?  z  # c\n: b\n"),
         ("{? # c\n  a : b}\n", "{? # c\n  z : b}\n"),
+        // The anchor is on the line after the comment, not before it.
+        ("{? # note\n  &a old: 1}\n", "{? # note\n  &a z: 1}\n"),
+        ("{? # note\n&a old: 1}\n", "{? # note\n&a z: 1}\n"),
+        (
+            "{? # note\n  &a !!str old: 1}\n",
+            "{? # note\n  &a !!str z: 1}\n",
+        ),
+        (
+            "{? # note\n  &a old: 1, x: *a}\n",
+            "{? # note\n  &a z: 1, x: *a}\n",
+        ),
+        // The comment on the anchor line stays, and the anchor is written once.
+        (
+            "{? # first\r\n  &a # second\r\n  old: 1}",
+            "{? # first\r\n  &a # second\r\n  z: 1}",
+        ),
         ("? - a\n\nc: d\n", "? z\n\nc: d\n"),
         ("? - a\n\n: b\nc: d\n", "? z\n\n: b\nc: d\n"),
         ("? x: 1\n\n# c\nc: d\n", "? z\n\n# c\nc: d\n"),
@@ -1243,6 +1259,11 @@ fn renamed_explicit_key_keeps_layout() {
         "? &x # c\n  z\n: b\n",
         "?  z  # c\n: b\n",
         "{? # c\n  z : b}\n",
+        "{? # note\n  &a z: 1}\n",
+        "{? # note\n&a z: 1}\n",
+        "{? # note\n  &a !!str z: 1}\n",
+        "{? # note\n  &a z: 1, x: *a}\n",
+        "{? # first\r\n  &a # second\r\n  z: 1}",
     ] {
         assert_valid(expected);
     }

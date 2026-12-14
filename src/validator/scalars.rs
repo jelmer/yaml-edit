@@ -26,7 +26,7 @@ pub(super) fn check_escape_sequences(node: &SyntaxNode, violations: &mut Vec<Vio
                 // value that way.
                 let valid_escapes = [
                     '0', 'a', 'b', 't', 'n', 'v', 'f', 'r', 'e', ' ', '"', '/', '\\', 'N', '_',
-                    'L', 'P', 'x', 'u', 'U', '\n', '\r', '\t',
+                    'L', 'P', 'x', 'u', 'U', '\n', '\r',
                 ];
 
                 if !valid_escapes.contains(&next) {

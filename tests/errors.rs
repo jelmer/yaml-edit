@@ -848,14 +848,12 @@ fn validator_findings() {
         ("!<tag:e.com,2002:x> a\n", &[]),
         // `\\` takes the character after it, so `\\$` is two valid escapes
         // (6SLA), and `\` before a line break folds the line (565N).
-        // `\t` is the letter t. A tab character after `\` is not an escape.
+        // `\t` is the letter t. A tab after the backslash is that same
+        // escape (3RLN, DE56, KH5V).
         ("k: \"a\\\\$b\"\n", &[]),
         ("k: \"a\\\n  b\"\n", &[]),
         ("k: \"a\\tb\"\n", &[]),
-        (
-            "k: \"a\\\tb\"\n",
-            &[("Invalid escape sequence: \\\t", "1:4")],
-        ),
+        ("k: \"a\\\tb\"\n", &[]),
         ("k: \"a\\qb\"\n", &[("Invalid escape sequence: \\q", "1:4")]),
         (
             "!!str, x\n",

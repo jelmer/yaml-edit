@@ -23,7 +23,8 @@ pub(super) fn check_escape_sequences(node: &SyntaxNode, violations: &mut Vec<Vio
                 // Valid escape sequences in YAML 1.2
                 // A `\\` before a line break escapes that break, folding
                 // the line: the test suite's 565N wraps a long binary
-                // value that way.
+                // value that way. A literal tab is the same escape as
+                // the letter `t` (3RLN, DE56, KH5V).
                 let valid_escapes = [
                     '0', 'a', 'b', 't', 'n', 'v', 'f', 'r', 'e', ' ', '"', '/', '\\', 'N', '_',
                     'L', 'P', 'x', 'u', 'U', '\n', '\r', '\t',

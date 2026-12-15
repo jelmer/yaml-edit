@@ -712,7 +712,9 @@ impl Mapping {
     /// If `new_key` already exists in the mapping, only its value is replaced,
     /// as with [`set`](Self::set): the entry stays at its current position
     /// (the `index` argument is ignored) and keeps its key text, comments and
-    /// separators, and an anchor on the old value stays on the new one.
+    /// separators. An anchor on the old value stays on the new one unless
+    /// the replacement is an alias. In that case, the first surviving alias
+    /// to the old anchor becomes a copy of the old value with its anchor.
     /// If `index` is out of bounds, the entry is appended at the end.
     ///
     /// This behaves the same as [`insert_at_index`](Self::insert_at_index).

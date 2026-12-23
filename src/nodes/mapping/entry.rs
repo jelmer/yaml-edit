@@ -16,6 +16,7 @@ use crate::nodes::{
     entry_key, entry_value, fresh_token, has_child_token, insert_children, replace_children,
     trivia, Lang, SyntaxNode,
 };
+use rowan::ast::AstNode;
 use rowan::GreenNodeBuilder;
 
 impl MappingEntry {
@@ -757,10 +758,18 @@ impl MappingEntry {
 
     /// Detach this entry from its parent mapping, effectively removing it.
     ///
-    /// The entry node is detached from the tree; the `MappingEntry` value is
-    /// consumed. To retrieve the removed entry from a mapping (and get back a
-    /// `MappingEntry` you can inspect), use [`Mapping::remove`](super::Mapping::remove) instead.
+    /// The indent and the line break that belong to the entry go with it,
+    /// the same as [`Mapping::remove`](super::Mapping::remove). Detaching
+    /// the entry node alone leaves that indent on the next sibling.
+    ///
+    /// The `MappingEntry` value is consumed. To retrieve the removed entry
+    /// from a mapping (and get back a `MappingEntry` you can inspect), use
+    /// [`Mapping::remove`](super::Mapping::remove) instead.
     pub fn discard(self) {
+        if let Some(mapping) = self.0.parent().and_then(super::Mapping::cast) {
+            mapping.remove_entry(&self.0);
+            return;
+        }
         crate::nodes::kept_aliases::keeping_aliases(&self.0, None, || {
             self.0.detach();
             None

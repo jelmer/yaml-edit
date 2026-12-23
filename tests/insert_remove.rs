@@ -3499,3 +3499,88 @@ fn append_after_plain_scalar_with_indicator_line() {
     yaml.document().unwrap().as_mapping().unwrap().set("d", 1);
     assert_file_edited_valid(&yaml, "a: b\n  > c\nd: 1");
 }
+
+/// `MappingEntry::remove` takes the indent that belongs to the entry.
+/// Detaching the entry node alone leaves that indent on the next sibling.
+#[test]
+fn mapping_entry_remove_takes_its_indent() {
+    let app = "app:\n  name: \"my-app\"\n  version: \"1.0.0\"\n  port: \"8080\"\n";
+    let remove_key = |key: &'static str| {
+        move |d: &Document| {
+            let mapping = d.as_mapping().unwrap().get_mapping("app").unwrap();
+            let entry = mapping.entries().find(|e| e.key_matches(key)).unwrap();
+            entry.remove();
+        }
+    };
+    check_edit(
+        app,
+        remove_key("name"),
+        "app:\n  version: \"1.0.0\"\n  port: \"8080\"\n",
+    );
+    check_edit(
+        app,
+        remove_key("version"),
+        "app:\n  name: \"my-app\"\n  port: \"8080\"\n",
+    );
+    check_edit(
+        app,
+        remove_key("port"),
+        "app:\n  name: \"my-app\"\n  version: \"1.0.0\"\n",
+    );
+    check_edit(
+        "app:\n  name: \"my-app\"\n  version: \"1.0.0\"\n  port: \"8080\"",
+        remove_key("port"),
+        "app:\n  name: \"my-app\"\n  version: \"1.0.0\"",
+    );
+    check_edit(
+        "app:\n  # about name\n  name: \"my-app\"\n  version: \"1.0.0\"\n  port: \"8080\"\n",
+        remove_key("name"),
+        "app:\n  # about name\n  version: \"1.0.0\"\n  port: \"8080\"\n",
+    );
+    check_edit(
+        "app:\n  name: \"my-app\"\n  # keep\n  version: \"1.0.0\"\n  port: \"8080\"\n",
+        remove_key("name"),
+        "app:\n  # keep\n  version: \"1.0.0\"\n  port: \"8080\"\n",
+    );
+    check_edit(
+        "app:\n  name: \"my-app\"  # keep\n  version: \"1.0.0\"\n  port: \"8080\"\n",
+        remove_key("name"),
+        "app:\n  version: \"1.0.0\"\n  port: \"8080\"\n",
+    );
+    check_edit(
+        "items:\n  - <<: *defaults\n    name: api\n",
+        |d| {
+            let node = d
+                .as_mapping()
+                .unwrap()
+                .get_sequence("items")
+                .unwrap()
+                .get(0)
+                .unwrap();
+            let entry = node
+                .as_mapping()
+                .unwrap()
+                .entries()
+                .find(|e| e.key_matches("<<"))
+                .unwrap();
+            entry.remove();
+        },
+        "items:\n  - name: api\n",
+    );
+    check_edit(
+        "outer:\n  inner:\n    only: 1\n",
+        |d| {
+            let inner = d
+                .as_mapping()
+                .unwrap()
+                .get_mapping("outer")
+                .unwrap()
+                .get_mapping("inner")
+                .unwrap();
+            let entry = inner.entries().next().unwrap();
+            entry.remove();
+            inner.set("later", 2);
+        },
+        "outer:\n  inner:\n    later: 2\n",
+    );
+}

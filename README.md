@@ -278,7 +278,7 @@ cargo test
 cargo test --all-features
 
 # Run YAML Test Suite (requires submodule)
-[git](git) submodule update --init
+git submodule update --init
 cargo test --test yaml_test_suite
 ```
 

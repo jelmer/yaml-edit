@@ -398,9 +398,32 @@ impl Sequence {
             return;
         };
         if self.is_flow_style() {
+            // One splice for the whole tail. Pushing each item walks every
+            // child of the sequence again.
+            let mut last = self
+                .0
+                .children()
+                .filter(|n| n.kind() == SyntaxKind::SEQUENCE_ENTRY)
+                .last()
+                .expect("push added an entry");
+            let mut before = last
+                .prev_sibling()
+                .filter(|n| n.kind() == SyntaxKind::SEQUENCE_ENTRY);
+            let mut batch = Vec::new();
             for _ in 0..remaining {
-                self.push(value.clone());
+                let entry = self.flow_entry(value.clone());
+                let indent = trivia::FlowSeparator::hand_over_end(&last, before.as_ref(), &entry);
+                batch.extend(indent);
+                batch.push(entry.clone().into());
+                before = Some(last);
+                last = entry;
             }
+            let at = self
+                .0
+                .children_with_tokens()
+                .position(|c| c.kind() == SyntaxKind::RIGHT_BRACKET)
+                .unwrap_or_else(|| self.0.children_with_tokens().count());
+            insert_children(&self.0, at, batch);
             return;
         }
 

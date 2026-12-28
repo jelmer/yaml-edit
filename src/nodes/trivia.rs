@@ -752,7 +752,7 @@ impl FlowSeparator {
     /// included, and `last` gets the one between the entries before it, or
     /// `, ` if there is none. `before_last` is the entry before `last`.
     /// Returns the indentation to put before `new_entry`.
-    fn hand_over_end(
+    pub(crate) fn hand_over_end(
         last: &SyntaxNode,
         before_last: Option<&SyntaxNode>,
         new_entry: &SyntaxNode,

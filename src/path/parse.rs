@@ -82,6 +82,13 @@ impl std::error::Error for PathParseError {}
 ///     PathSegment::Key("items".to_string()),
 ///     PathSegment::Index(0)
 /// ]);
+///
+/// let segments = try_parse_path("items.0[1]").unwrap();
+/// assert_eq!(segments, vec![
+///     PathSegment::Key("items".to_string()),
+///     PathSegment::Index(0),
+///     PathSegment::Index(1)
+/// ]);
 /// ```
 ///
 /// # Errors
@@ -126,7 +133,10 @@ pub fn try_parse_path(path: &str) -> Result<Vec<PathSegment>, PathParseError> {
             ('.', State::AfterIndex) => state = State::AfterDot,
             ('[', _) => {
                 if state == State::InSegment {
-                    segments.push(PathSegment::Key(std::mem::take(&mut current)));
+                    // `items.0[1]` is an index, same as `items.0.name`.
+                    // A leading zero or an escape stays a key.
+                    segments.push(dotted_segment(&current, current_has_escape));
+                    current.clear();
                     current_has_escape = false;
                 }
                 let mut index_str = String::new();
@@ -376,6 +386,30 @@ mod tests {
                 PathSegment::Key("items".to_string()),
                 PathSegment::Index(0),
                 PathSegment::Key("name".to_string())
+            ]
+        );
+        assert_eq!(
+            try_parse_path("items.0[1]").unwrap(),
+            vec![
+                PathSegment::Key("items".to_string()),
+                PathSegment::Index(0),
+                PathSegment::Index(1)
+            ]
+        );
+        assert_eq!(
+            try_parse_path("items.01[0]").unwrap(),
+            vec![
+                PathSegment::Key("items".to_string()),
+                PathSegment::Key("01".to_string()),
+                PathSegment::Index(0)
+            ]
+        );
+        assert_eq!(
+            try_parse_path("items.\\0[1]").unwrap(),
+            vec![
+                PathSegment::Key("items".to_string()),
+                PathSegment::Key("0".to_string()),
+                PathSegment::Index(1)
             ]
         );
     }

@@ -90,6 +90,13 @@ fn brackets(kind: SyntaxKind) -> Option<((SyntaxKind, &'static str), (SyntaxKind
 /// Replace the contents of the drained `collection` with flow-empty
 /// brackets, returning the comment lines and line breaks it held.
 fn replace_with_brackets(collection: &SyntaxNode) -> Vec<SyntaxToken> {
+    // A recovered stray token is an ERROR node beside the entries. The
+    // entries are already gone; drop the marker instead of panicking.
+    for child in collection.children().collect::<Vec<_>>() {
+        if child.kind() == SyntaxKind::ERROR {
+            child.detach();
+        }
+    }
     let leftovers: Vec<_> = collection
         .children_with_tokens()
         .map(|el| match el {

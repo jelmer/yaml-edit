@@ -463,6 +463,28 @@ fn clear_top_level_mapping() {
     check_edit("!t\nb: 2", clear, "!t\n{}");
 }
 
+/// A stray key token is an ERROR node inside the mapping. Clearing, or
+/// removing the last real entry, still leaves an empty mapping.
+#[test]
+fn clear_mapping_with_stray_key_token() {
+    let (doc, errors) = Document::from_str_relaxed("a: 1\n|: 2\n");
+    assert!(!errors.is_empty());
+    doc.as_mapping().unwrap().clear();
+    assert_edited(&doc, "{}\n");
+
+    let (doc, errors) = Document::from_str_relaxed("k:\n  a: 1\n  |: 2\n");
+    assert!(!errors.is_empty());
+    doc.as_mapping().unwrap().get_mapping("k").unwrap().clear();
+    assert_edited(&doc, "k: {}\n");
+
+    let (doc, errors) = Document::from_str_relaxed("a: 1\n|: 2\n");
+    assert!(!errors.is_empty());
+    let mapping = doc.as_mapping().unwrap();
+    assert!(mapping.remove("a").is_some());
+    assert!(mapping.remove(ScalarValue::null()).is_some());
+    assert_edited(&doc, "{}\n");
+}
+
 #[test]
 fn clear_mapping_in_sequence_item() {
     let clear = |d: &Document| {

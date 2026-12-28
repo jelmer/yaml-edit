@@ -1348,6 +1348,15 @@ fn set_path_growth_bound_is_exact() {
 }
 
 #[test]
+fn dot_index_before_bracket_indexes_the_sequence() {
+    let doc = Document::from_str("items:\n  - [a, b]\n").unwrap();
+    assert_eq!(doc.try_get_path("items.0[1]").unwrap().to_string(), "b");
+    assert_eq!(doc.try_get_path("items.0.1").unwrap().to_string(), "b");
+    doc.try_set_path("items.0[1]", "z").unwrap();
+    assert_edited(&doc, "items:\n  - [a, z]\n");
+}
+
+#[test]
 fn get_path_reads_scalars() {
     let items = "\nitems:\n  - name: first\n    value: 1\n  - name: second\n    value: 2\n";
     let deep = "app:\n  database:\n    primary:\n      host: db.example.com\n      port: 5432\n";

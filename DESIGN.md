@@ -79,23 +79,27 @@ valid case. Valid cases the validator still rejects
 are listed in `KNOWN_VALIDATOR_FALSE_POSITIVES`; a listed case that starts
 validating cleanly fails the run, so the list can only shrink.
 
-## `splice_children` for mutation
+## Replacing children
 
-Never rebuild entire nodes. Use rowan's `splice_children` to replace only the
-parts that changed. This preserves formatting on everything else.
+Never rebuild entire nodes. Replace only the children that changed, so the
+rest of the formatting stays.
 
-When using `splice_children`, collect the new children into a `Vec` first -
-passing an iterator directly causes borrow conflicts:
+rowan 0.16's `splice_children` detaches the range while it iterates, so a
+range of more than one child stops after the first. Use
+`nodes::replace_children` for a range. A one-child replacement can call
+`splice_children` directly. Collect the new children into a `Vec` first.
+Passing an iterator borrows the node you are editing.
 
 ```rust
-let children: Vec<_> = new_node.children_with_tokens()
+let children: Vec<_> = new_node
+    .children_with_tokens()
     .map(|c| c.into())
     .collect();
-self.0.splice_children(range, children);
+crate::nodes::replace_children(&self.0, range, children);
 ```
 
-Also note that `splice_children` uses `children_with_tokens()` indices, not
-`children()` indices.
+Both helpers use `children_with_tokens()` indices, not `children()` indices.
+See [rowan.md](rowan.md).
 
 ## Builders
 
@@ -581,7 +585,7 @@ Tests compare with `assert_eq!` against exact expected values, not
 
 - Read the CST-invariants doc of the `nodes` module before editing mutation
   code
-- Use `splice_children` for mutations - don't rebuild nodes
+- Use `replace_children` for a range of children. Don't rebuild the node
 - Build CST nodes directly - never render text and re-parse it
 - Put new spec checks in the validator, not the parser
 - Methods take `&self`, not `&mut self` (interior mutability)

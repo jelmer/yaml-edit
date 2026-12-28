@@ -5,7 +5,7 @@
 Please read [DESIGN.md](DESIGN.md). It explains:
 - The CST (Concrete Syntax Tree) architecture
 - The newline ownership model
-- Why we use `splice_children` instead of rebuilding nodes
+- Why a mutation replaces children instead of rebuilding the node
 - Interior mutability pattern
 - Common pitfalls and how to avoid them
 
@@ -62,11 +62,11 @@ self.0.splice_children(value_index..value_index+1, vec![new_value_node.into()]);
 // WRONG - borrow error
 self.0.splice_children(range, new_node.children_with_tokens());
 
-// RIGHT
+// RIGHT - replace_children, because splice_children stops after one child
 let children: Vec<_> = new_node.children_with_tokens()
     .map(|c| c.into())
     .collect();
-self.0.splice_children(range, children);
+crate::nodes::replace_children(&self.0, range, children);
 ```
 
 ### Use right index space

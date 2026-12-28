@@ -1348,6 +1348,36 @@ fn set_path_growth_bound_is_exact() {
 }
 
 #[test]
+fn path_error_text_names_the_real_failure() {
+    let empty = Document::from_str("").unwrap();
+    assert_eq!(
+        empty.try_get_path("a").unwrap_err().to_string(),
+        "document has no mapping root"
+    );
+    let root = Document::from_str("[0]\n").unwrap();
+    assert_eq!(
+        root.try_set_path("[1]", "z").unwrap_err().to_string(),
+        "document has no mapping root"
+    );
+    let items = Document::from_str("items:\n  - a\n").unwrap();
+    assert_eq!(
+        items
+            .try_set_path("items.name", "x")
+            .unwrap_err()
+            .to_string(),
+        "path segment \"items\" has the wrong container type"
+    );
+    let nested = Document::from_str("items:\n  - [a, b]\n").unwrap();
+    assert_eq!(
+        nested
+            .try_remove_path("items[0][1]")
+            .unwrap_err()
+            .to_string(),
+        "path segment \"[1]\" has the wrong container type"
+    );
+}
+
+#[test]
 fn get_path_reads_scalars() {
     let items = "\nitems:\n  - name: first\n    value: 1\n  - name: second\n    value: 2\n";
     let deep = "app:\n  database:\n    primary:\n      host: db.example.com\n      port: 5432\n";

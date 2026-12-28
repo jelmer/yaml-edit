@@ -433,9 +433,9 @@ impl std::fmt::Display for PathError {
         match self {
             PathError::Parse(e) => write!(f, "path parse error: {e}"),
             PathError::EmptyPath => write!(f, "path is empty (no segments)"),
-            PathError::NoRoot => write!(f, "document has no root to descend into"),
+            PathError::NoRoot => write!(f, "document has no mapping root"),
             PathError::TypeMismatch { at } => {
-                write!(f, "path segment {at:?} is not a container")
+                write!(f, "path segment {at:?} has the wrong container type")
             }
             PathError::NotFound { at } => write!(f, "path segment {at:?} not found"),
             PathError::AliasRefused { at, alias } => write!(
@@ -581,10 +581,10 @@ mod tests {
                 "path parse error: expected '.' or '[' after ']' in path",
             ),
             (PathError::EmptyPath, "path is empty (no segments)"),
-            (PathError::NoRoot, "document has no root to descend into"),
+            (PathError::NoRoot, "document has no mapping root"),
             (
                 PathError::TypeMismatch { at: "a".into() },
-                "path segment \"a\" is not a container",
+                "path segment \"a\" has the wrong container type",
             ),
             (
                 PathError::NotFound { at: "a".into() },

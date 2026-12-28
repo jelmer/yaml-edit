@@ -56,6 +56,12 @@ use crate::yaml::SyntaxNode;
 use rowan::ast::AstNode;
 use std::collections::HashMap;
 
+/// How many alias references one [`YamlValue`] conversion may follow.
+///
+/// A document that only names each anchor a few times stays under this.
+/// A chain where each anchor holds two aliases to the previous one does not.
+pub const MAX_ALIAS_FOLLOWS: usize = 100_000;
+
 /// An error resolving aliases or merge keys, or converting a node to a
 /// [`YamlValue`] that cannot hold it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +154,14 @@ pub enum ResolveError {
         /// The source text of the node after the first.
         node: String,
     },
+    /// Following aliases would build more nodes than [`MAX_ALIAS_FOLLOWS`].
+    ///
+    /// A chain of aliases that branches, such as each anchor holding two
+    /// aliases to the previous one, otherwise copies an exponential tree.
+    ExpansionLimit {
+        /// The number of alias references a conversion may follow.
+        limit: usize,
+    },
 }
 
 impl std::fmt::Display for ResolveError {
@@ -198,6 +212,9 @@ impl std::fmt::Display for ResolveError {
             }
             ResolveError::ExtraNode { node } => {
                 write!(f, "node {node:?} follows another in the same place")
+            }
+            ResolveError::ExpansionLimit { limit } => {
+                write!(f, "alias expansion exceeded {limit} references")
             }
         }
     }
@@ -450,7 +467,9 @@ pub trait DocumentResolvedExt {
     /// such key, and an error if the value contains an undefined or
     /// recursive alias, an invalid merge key, a mapping with the same key
     /// twice, or distinct keys that have the same string form, such as `1`
-    /// and `'1'`.
+    /// and `'1'`. Following more than [`MAX_ALIAS_FOLLOWS`] alias
+    /// references fails with [`ResolveError::ExpansionLimit`], so a
+    /// branching chain cannot build an exponential tree.
     ///
     /// Resolution is read-only. To write a merge or alias back, pass a mapping
     /// that already contains `<<: *name` (or an alias node) to
@@ -492,7 +511,7 @@ impl DocumentResolvedExt for crate::yaml::Document {
             return Ok(None);
         };
         let registry = self.build_anchor_registry();
-        crate::value::convert::resolved_value(node, Some(&registry), &mut Vec::new())
+        crate::value::convert::resolved_value(node, Some(&registry), &mut Vec::new(), &mut 0)
     }
 
     fn build_anchor_registry(&self) -> AnchorRegistry {

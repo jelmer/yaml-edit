@@ -62,10 +62,22 @@ fn alias_target<'r>(
 /// form, such as `1` and `'1'`, are a [`ResolveError::KeyCollision`].
 /// Without a registry, `<<` is an ordinary key and an alias key is a
 /// [`ResolveError::UnresolvedAlias`].
+fn note_alias(follows: &mut usize) -> Result<(), ResolveError> {
+    *follows += 1;
+    if *follows > crate::MAX_ALIAS_FOLLOWS {
+        Err(ResolveError::ExpansionLimit {
+            limit: crate::MAX_ALIAS_FOLLOWS,
+        })
+    } else {
+        Ok(())
+    }
+}
+
 fn apply_merge_keys(
     mapping: &crate::yaml::Mapping,
     registry: Option<&AnchorRegistry>,
     expanding: &mut Vec<SyntaxNode>,
+    follows: &mut usize,
 ) -> Result<std::collections::BTreeMap<String, YamlValue>, ResolveError> {
     let mut merged_pairs = std::collections::BTreeMap::new();
     let mut seen = SeenKeys::default();
@@ -99,7 +111,7 @@ fn apply_merge_keys(
                 continue;
             }
             let key_str = seen.record(identity, key)?;
-            if let Some(yaml_value) = resolved_value(value, registry, expanding)? {
+            if let Some(yaml_value) = resolved_value(value, registry, expanding, follows)? {
                 merged_pairs.insert(key_str, yaml_value);
             }
         }
@@ -162,27 +174,29 @@ pub(crate) fn resolved_value(
     node: YamlNode,
     registry: Option<&AnchorRegistry>,
     expanding: &mut Vec<SyntaxNode>,
+    follows: &mut usize,
 ) -> Result<Option<YamlValue>, ResolveError> {
     check_single_node_in_parent(node.syntax())?;
     match node {
         YamlNode::Alias(alias) => {
+            note_alias(follows)?;
             let (registry, target, target_node) = alias_target(&alias, registry, expanding)?;
             expanding.push(target);
-            let value = resolved_value(target_node, Some(registry), expanding);
+            let value = resolved_value(target_node, Some(registry), expanding, follows);
             expanding.pop();
             value
         }
         YamlNode::Mapping(mapping) => Ok(Some(YamlValue::Mapping(apply_merge_keys(
-            &mapping, registry, expanding,
+            &mapping, registry, expanding, follows,
         )?))),
         YamlNode::Sequence(seq) => {
             let mut items = Vec::new();
             for item in seq.values() {
-                items.extend(resolved_value(item, registry, expanding)?);
+                items.extend(resolved_value(item, registry, expanding, follows)?);
             }
             Ok(Some(YamlValue::Sequence(items)))
         }
-        YamlNode::TaggedNode(tagged) => resolved_tagged(&tagged, registry, expanding),
+        YamlNode::TaggedNode(tagged) => resolved_tagged(&tagged, registry, expanding, follows),
         YamlNode::Scalar(scalar) => Ok(Some(YamlValue::Scalar(
             crate::scalar::ScalarValue::from_scalar(&scalar),
         ))),
@@ -201,6 +215,7 @@ fn resolved_tagged(
     tagged: &crate::yaml::TaggedNode,
     registry: Option<&AnchorRegistry>,
     expanding: &mut Vec<SyntaxNode>,
+    follows: &mut usize,
 ) -> Result<Option<YamlValue>, ResolveError> {
     check_single_node(tagged.syntax())?;
     let content = tagged.syntax().children().find_map(YamlNode::from_syntax);
@@ -208,8 +223,8 @@ fn resolved_tagged(
         return Ok(crate::scalar::ScalarValue::from_tagged(tagged).map(YamlValue::Scalar));
     };
     match content {
-        YamlNode::Alias(alias) => resolved_tagged_alias(&tag, &alias, registry, expanding),
-        content => resolved_with_tag(&tag, content, registry, expanding),
+        YamlNode::Alias(alias) => resolved_tagged_alias(&tag, &alias, registry, expanding, follows),
+        content => resolved_with_tag(&tag, content, registry, expanding, follows),
     }
 }
 
@@ -236,24 +251,30 @@ fn resolved_tagged_alias(
     alias: &crate::yaml::Alias,
     registry: Option<&AnchorRegistry>,
     expanding: &mut Vec<SyntaxNode>,
+    follows: &mut usize,
 ) -> Result<Option<YamlValue>, ResolveError> {
+    note_alias(follows)?;
     let (registry, target, target_node) = alias_target(alias, registry, expanding)?;
     expanding.push(target);
     let value = match target_node {
-        YamlNode::Alias(inner) => resolved_tagged_alias(tag, &inner, Some(registry), expanding),
+        YamlNode::Alias(inner) => {
+            resolved_tagged_alias(tag, &inner, Some(registry), expanding, follows)
+        }
         // The tag of the alias takes the place of that of the node.
         YamlNode::TaggedNode(tagged) => {
             match tagged.syntax().children().find_map(YamlNode::from_syntax) {
                 Some(YamlNode::Alias(inner)) => {
-                    resolved_tagged_alias(tag, &inner, Some(registry), expanding)
+                    resolved_tagged_alias(tag, &inner, Some(registry), expanding, follows)
                 }
-                Some(content) => resolved_with_tag(tag, content, Some(registry), expanding),
+                Some(content) => {
+                    resolved_with_tag(tag, content, Some(registry), expanding, follows)
+                }
                 None => Ok(crate::scalar::ScalarValue::from_tagged(&tagged).map(|s| {
                     YamlValue::Scalar(s.with_tag_resolved_as(tag.written.clone(), &tag.resolved))
                 })),
             }
         }
-        content => resolved_with_tag(tag, content, Some(registry), expanding),
+        content => resolved_with_tag(tag, content, Some(registry), expanding, follows),
     };
     expanding.pop();
     value
@@ -266,19 +287,21 @@ fn resolved_with_tag(
     content: YamlNode,
     registry: Option<&AnchorRegistry>,
     expanding: &mut Vec<SyntaxNode>,
+    follows: &mut usize,
 ) -> Result<Option<YamlValue>, ResolveError> {
     match (tag.resolved.as_str(), content) {
         (crate::tag::SET, YamlNode::Mapping(mapping)) => {
-            resolved_set(&mapping, registry, expanding).map(|set| Some(YamlValue::Set(set)))
+            resolved_set(&mapping, registry, expanding, follows)
+                .map(|set| Some(YamlValue::Set(set)))
         }
         (crate::tag::SET, content) => Err(ResolveError::InvalidSetContent {
             content: content.syntax().text().to_string(),
         }),
         (crate::tag::OMAP, YamlNode::Sequence(seq)) => Ok(Some(YamlValue::OrderedMapping(
-            resolved_pairs(tag, &seq, registry, expanding)?,
+            resolved_pairs(tag, &seq, registry, expanding, follows)?,
         ))),
         (crate::tag::PAIRS, YamlNode::Sequence(seq)) => Ok(Some(YamlValue::Pairs(resolved_pairs(
-            tag, &seq, registry, expanding,
+            tag, &seq, registry, expanding, follows,
         )?))),
         (crate::tag::OMAP | crate::tag::PAIRS, content) => Err(ResolveError::InvalidPairsContent {
             tag: tag.written.clone(),
@@ -288,7 +311,7 @@ fn resolved_with_tag(
             crate::scalar::ScalarValue::from_scalar(&scalar)
                 .with_tag_resolved_as(tag.written.clone(), &tag.resolved),
         ))),
-        (_, content) => Ok(resolved_value(content, registry, expanding)?
+        (_, content) => Ok(resolved_value(content, registry, expanding, follows)?
             .map(|value| YamlValue::Tagged(tag.written.clone(), Box::new(value)))),
     }
 }
@@ -298,13 +321,14 @@ fn resolved_set(
     mapping: &crate::yaml::Mapping,
     registry: Option<&AnchorRegistry>,
     expanding: &mut Vec<SyntaxNode>,
+    follows: &mut usize,
 ) -> Result<std::collections::BTreeSet<String>, ResolveError> {
     for entry in mapping.entries() {
         let Some(value) = entry.value_node() else {
             continue;
         };
         let is_null = matches!(
-            resolved_value(value.clone(), registry, expanding)?,
+            resolved_value(value.clone(), registry, expanding, follows)?,
             Some(YamlValue::Scalar(s)) if s.scalar_type() == crate::scalar::ScalarType::Null
         );
         if !is_null {
@@ -319,7 +343,8 @@ fn resolved_set(
     let mut members = std::collections::BTreeSet::new();
     let mut seen = SeenKeys::default();
     for member in mapping.keys() {
-        let Some(YamlValue::Scalar(_)) = resolved_value(member.clone(), registry, expanding)?
+        let Some(YamlValue::Scalar(_)) =
+            resolved_value(member.clone(), registry, expanding, follows)?
         else {
             return Err(ResolveError::InvalidSetMember {
                 member: member.to_string(),
@@ -340,6 +365,7 @@ fn resolved_pairs(
     seq: &crate::yaml::Sequence,
     registry: Option<&AnchorRegistry>,
     expanding: &mut Vec<SyntaxNode>,
+    follows: &mut usize,
 ) -> Result<Vec<(String, YamlValue)>, ResolveError> {
     let mut pairs = Vec::new();
     let mut seen = SeenKeys::default();
@@ -350,7 +376,7 @@ fn resolved_pairs(
             &item,
             YamlNode::TaggedNode(t) if t.resolved_tag().as_deref() == Some(crate::tag::MAP)
         );
-        let entries = match resolved_value(item.clone(), registry, expanding)? {
+        let entries = match resolved_value(item.clone(), registry, expanding, follows)? {
             Some(YamlValue::Mapping(entries)) => Some(entries),
             Some(YamlValue::Tagged(t, inner))
                 if item_is_map || crate::tag::normalize(&t) == crate::tag::MAP =>

@@ -2815,6 +2815,21 @@ fn get_resolved_anchored_alias_errors() {
 }
 
 #[test]
+fn branching_alias_expansion_is_bounded() {
+    let mut lines = vec!["a0: &a0 1".to_string()];
+    for i in 1..=17 {
+        lines.push(format!("a{i}: &a{i} [*a{}, *a{}]", i - 1, i - 1));
+    }
+    let doc = Document::from_str(&format!("{}\n", lines.join("\n"))).unwrap();
+    assert!(matches!(
+        doc.get_resolved("a17"),
+        Err(ResolveError::ExpansionLimit {
+            limit: yaml_edit::MAX_ALIAS_FOLLOWS
+        })
+    ));
+}
+
+#[test]
 fn resolve_error_display() {
     assert_eq!(
         ResolveError::InvalidSetMember {
@@ -2899,6 +2914,10 @@ fn resolve_error_display_all_variants() {
             (
                 ResolveError::ExtraNode { node: s("x") },
                 "node \"x\" follows another in the same place",
+            ),
+            (
+                ResolveError::ExpansionLimit { limit: 4 },
+                "alias expansion exceeded 4 references",
             ),
         ] {
             assert_eq!(error.to_string(), text);

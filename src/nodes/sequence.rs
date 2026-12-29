@@ -398,9 +398,13 @@ impl Sequence {
             return;
         };
         if self.is_flow_style() {
-            for _ in 0..remaining {
-                self.push(value.clone());
-            }
+            // Quoting depends on the entries already in the sequence, which
+            // this loop does not change, so one entry's green node is enough.
+            let template = self.flow_entry(value).green().into_owned();
+            let entries: Vec<_> = (0..remaining)
+                .map(|_| SyntaxNode::new_root_mut(template.clone()))
+                .collect();
+            trivia::append_flow_entries(&self.0, &entries);
             return;
         }
 
@@ -704,6 +708,15 @@ mod tests {
         use crate::yaml::Document;
         use std::str::FromStr;
 
+        fn sequence(doc: &Document, src: &str) -> super::Sequence {
+            let root = doc.as_mapping().unwrap();
+            if src.starts_with("a:\n") {
+                root.get_mapping("a").unwrap().get_sequence("s").unwrap()
+            } else {
+                root.get_sequence("s").unwrap()
+            }
+        }
+
         for src in [
             "s:\n  - a\n",
             "s: []\n",
@@ -713,11 +726,16 @@ mod tests {
             "s:\n  - a\nafter: kept\n",
             "s:\n  - a\n\nafter: kept\n",
             "s:\n  - a",
+            "s: [\n  1,\n  2\n]\n",
+            "a:\n  s: [\n    1,\n    2\n  ]\n",
+            "s: [\n  1,\n  2,\n]\n",
+            "s: [1,2]\n",
+            "s: [\n  1\n  # note\n]\n",
         ] {
             for count in 0..6usize {
                 let pushed = {
                     let doc = Document::from_str(src).unwrap();
-                    let seq = doc.as_mapping().unwrap().get_sequence("s").unwrap();
+                    let seq = sequence(&doc, src);
                     for _ in 0..count {
                         seq.push(crate::scalar::ScalarValue::null());
                         assert_cst_ok(&doc);
@@ -726,7 +744,7 @@ mod tests {
                 };
                 let extended = {
                     let doc = Document::from_str(src).unwrap();
-                    let seq = doc.as_mapping().unwrap().get_sequence("s").unwrap();
+                    let seq = sequence(&doc, src);
                     seq.extend_with(crate::scalar::ScalarValue::null(), count);
                     assert_cst_ok(&doc);
                     doc.to_string()

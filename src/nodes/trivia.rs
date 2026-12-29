@@ -278,6 +278,63 @@ pub(crate) fn attach_flow_entry(collection: &SyntaxNode, slot: Slot, entry: &Syn
     insert_children(collection, at, vec![entry.clone().into()]);
 }
 
+/// Append `entries` after the last flow entry of `collection`, in one splice.
+///
+/// The first new entry takes the separator of the current last entry, the
+/// same way one [`attach_flow_entry`] does. Later entries are not in the
+/// tree yet, so they reuse that first entry's indentation instead of asking
+/// a detached node where its line starts.
+pub(crate) fn append_flow_entries(collection: &SyntaxNode, entries: &[SyntaxNode]) {
+    if entries.is_empty() {
+        return;
+    }
+    let kind = entries[0].kind();
+    let Some(last) = last_entry(collection, kind) else {
+        let at = collection
+            .children_with_tokens()
+            .position(|c| {
+                matches!(
+                    c.kind(),
+                    SyntaxKind::RIGHT_BRACE | SyntaxKind::RIGHT_BRACKET
+                )
+            })
+            .unwrap_or_else(|| collection.children_with_tokens().count());
+        insert_children(
+            collection,
+            at,
+            entries.iter().cloned().map(Into::into).collect(),
+        );
+        return;
+    };
+    // Ahead of any comment or indent that sits between the last entry and
+    // the closing bracket. A push inserts here too.
+    let at = last.index() + 1;
+    let mut before = last.prev_sibling().filter(|node| node.kind() == kind);
+    let mut current = last;
+    let mut saved_indent: Vec<(SyntaxKind, String)> = Vec::new();
+    let mut batch = Vec::new();
+    for entry in entries {
+        let indent = FlowSeparator::hand_over_end(&current, before.as_ref(), entry);
+        if saved_indent.is_empty() {
+            saved_indent = indent
+                .iter()
+                .map(|element| (element.kind(), element.to_string()))
+                .collect();
+            batch.extend(indent);
+        } else if indent.is_empty() && ends_with_line_break(&current) {
+            for (kind, text) in &saved_indent {
+                batch.push(fresh_token(*kind, text).into());
+            }
+        } else {
+            batch.extend(indent);
+        }
+        batch.push(entry.clone().into());
+        before = Some(current);
+        current = entry.clone();
+    }
+    insert_children(collection, at, batch);
+}
+
 /// Splice `entry` out of `collection`, a block or flow collection, with
 /// the trivia that belongs to it.
 ///

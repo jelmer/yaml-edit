@@ -398,32 +398,13 @@ impl Sequence {
             return;
         };
         if self.is_flow_style() {
-            // One splice for the whole tail. Pushing each item walks every
-            // child of the sequence again.
-            let mut last = self
-                .0
-                .children()
-                .filter(|n| n.kind() == SyntaxKind::SEQUENCE_ENTRY)
-                .last()
-                .expect("push added an entry");
-            let mut before = last
-                .prev_sibling()
-                .filter(|n| n.kind() == SyntaxKind::SEQUENCE_ENTRY);
-            let mut batch = Vec::new();
-            for _ in 0..remaining {
-                let entry = self.flow_entry(value.clone());
-                let indent = trivia::FlowSeparator::hand_over_end(&last, before.as_ref(), &entry);
-                batch.extend(indent);
-                batch.push(entry.clone().into());
-                before = Some(last);
-                last = entry;
-            }
-            let at = self
-                .0
-                .children_with_tokens()
-                .position(|c| c.kind() == SyntaxKind::RIGHT_BRACKET)
-                .unwrap_or_else(|| self.0.children_with_tokens().count());
-            insert_children(&self.0, at, batch);
+            // Quoting depends on the entries already in the sequence, which
+            // this loop does not change, so one entry's green node is enough.
+            let template = self.flow_entry(value).green().into_owned();
+            let entries: Vec<_> = (0..remaining)
+                .map(|_| SyntaxNode::new_root_mut(template.clone()))
+                .collect();
+            trivia::append_flow_entries(&self.0, &entries);
             return;
         }
 
@@ -727,6 +708,15 @@ mod tests {
         use crate::yaml::Document;
         use std::str::FromStr;
 
+        fn sequence(doc: &Document, src: &str) -> super::Sequence {
+            let root = doc.as_mapping().unwrap();
+            if src.starts_with("a:\n") {
+                root.get_mapping("a").unwrap().get_sequence("s").unwrap()
+            } else {
+                root.get_sequence("s").unwrap()
+            }
+        }
+
         for src in [
             "s:\n  - a\n",
             "s: []\n",
@@ -736,11 +726,16 @@ mod tests {
             "s:\n  - a\nafter: kept\n",
             "s:\n  - a\n\nafter: kept\n",
             "s:\n  - a",
+            "s: [\n  1,\n  2\n]\n",
+            "a:\n  s: [\n    1,\n    2\n  ]\n",
+            "s: [\n  1,\n  2,\n]\n",
+            "s: [1,2]\n",
+            "s: [\n  1\n  # note\n]\n",
         ] {
             for count in 0..6usize {
                 let pushed = {
                     let doc = Document::from_str(src).unwrap();
-                    let seq = doc.as_mapping().unwrap().get_sequence("s").unwrap();
+                    let seq = sequence(&doc, src);
                     for _ in 0..count {
                         seq.push(crate::scalar::ScalarValue::null());
                         assert_cst_ok(&doc);
@@ -749,7 +744,7 @@ mod tests {
                 };
                 let extended = {
                     let doc = Document::from_str(src).unwrap();
-                    let seq = doc.as_mapping().unwrap().get_sequence("s").unwrap();
+                    let seq = sequence(&doc, src);
                     seq.extend_with(crate::scalar::ScalarValue::null(), count);
                     assert_cst_ok(&doc);
                     doc.to_string()

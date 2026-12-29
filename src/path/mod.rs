@@ -145,11 +145,12 @@ pub trait YamlPath {
     ///
     /// - [`PathError::Parse`] for a malformed path.
     /// - [`PathError::EmptyPath`] when the path is empty.
-    /// - [`PathError::NoRoot`] when the receiver's root is not a mapping
-    ///   (Document with a scalar or sequence root). A Document with no root
-    ///   gets a root mapping, as with [`Document::set`](crate::Document::set).
-    /// - [`PathError::TypeMismatch`] when an intermediate segment lands on
-    ///   a scalar that cannot be turned into a container.
+    /// - [`PathError::RootNotMapping`] when the document's root is a scalar
+    ///   or a sequence. A document with no root gets a root mapping, as with
+    ///   [`Document::set`](crate::Document::set).
+    /// - [`PathError::NotAContainer`] when an intermediate segment lands on
+    ///   a scalar. [`PathError::TypeMismatch`] is a container of the wrong
+    ///   kind, such as a key under a sequence.
     fn try_set_path(&self, path: &str, value: impl crate::AsYaml) -> Result<(), PathError> {
         self.try_set_path_with(path, value, AliasPolicy::Refuse)
     }
@@ -333,16 +334,28 @@ pub enum PathError {
     /// The path is the empty string. Stray dots are a
     /// [`PathParseError::EmptySegment`] instead.
     EmptyPath,
-    /// The receiver has no root value to descend into: `Document` was
-    /// empty, or the requested operation needed a root mapping and the
-    /// document's root is a scalar / sequence.
+    /// The receiver has no root value to descend into. An empty document.
+    /// A sequence or scalar root is not this error: reads name the segment
+    /// that did not fit, and `try_set_path` reports [`RootNotMapping`](Self::RootNotMapping).
     NoRoot,
-    /// A segment tried to descend into a value of the wrong container
-    /// type -- e.g. treating a scalar as a mapping in `foo.bar` when
-    /// `foo` is a scalar. `at` is the segment index (`"foo"` in the
-    /// example above) that led to the type mismatch.
+    /// `try_set_path` found a document whose root is a sequence or a scalar.
+    /// An empty document is not this error; the setter creates a mapping.
+    RootNotMapping,
+    /// `at` names a scalar, so the path cannot descend into it.
+    NotAContainer {
+        /// The segment whose value is not a container.
+        at: String,
+    },
+    /// A segment named a container of the wrong kind, such as a key under
+    /// a sequence. `at` is that segment.
     TypeMismatch {
-        /// The segment whose value was not the expected container type.
+        /// The segment whose value was the wrong container.
+        at: String,
+    },
+    /// Removing a sequence element by index is not supported. `at` is the
+    /// index segment. The elements after it would all shift.
+    IndexRemoval {
+        /// The index segment that was asked to be removed.
         at: String,
     },
     /// The target segment does not exist. Applies to
@@ -434,8 +447,15 @@ impl std::fmt::Display for PathError {
             PathError::Parse(e) => write!(f, "path parse error: {e}"),
             PathError::EmptyPath => write!(f, "path is empty (no segments)"),
             PathError::NoRoot => write!(f, "document has no root to descend into"),
-            PathError::TypeMismatch { at } => {
+            PathError::RootNotMapping => write!(f, "document root is not a mapping"),
+            PathError::NotAContainer { at } => {
                 write!(f, "path segment {at:?} is not a container")
+            }
+            PathError::TypeMismatch { at } => {
+                write!(f, "path segment {at:?} has the wrong container type")
+            }
+            PathError::IndexRemoval { at } => {
+                write!(f, "removing sequence element {at:?} by index is not supported")
             }
             PathError::NotFound { at } => write!(f, "path segment {at:?} not found"),
             PathError::AliasRefused { at, alias } => write!(
@@ -468,6 +488,17 @@ impl From<PathParseError> for PathError {
 }
 
 /// The document's root content, which a path descends from.
+/// A descent that `node` cannot satisfy. A collection of the wrong kind
+/// is [`TypeMismatch`](PathError::TypeMismatch). Anything else, a scalar
+/// included, is [`NotAContainer`](PathError::NotAContainer).
+pub(super) fn wrong_value(node: &crate::as_yaml::YamlNode, at: String) -> PathError {
+    if node.sequence_content().is_some() || node.mapping_content().is_some() {
+        PathError::TypeMismatch { at }
+    } else {
+        PathError::NotAContainer { at }
+    }
+}
+
 fn root_node(doc: &crate::yaml::Document) -> Result<crate::as_yaml::YamlNode, PathError> {
     doc.as_mapping()
         .map(crate::as_yaml::YamlNode::Mapping)
@@ -499,7 +530,7 @@ impl YamlPath for crate::yaml::Document {
         // Only a root mapping can hold new-key insertions; a scalar or
         // sequence root has no place to graft `foo.bar` under.
         self.try_edit_root_mapping(|mapping| set_path_on_mapping(mapping, &segments, value, policy))
-            .ok_or(PathError::NoRoot)?
+            .ok_or(PathError::RootNotMapping)?
     }
 
     fn try_remove_path_with(
@@ -583,8 +614,20 @@ mod tests {
             (PathError::EmptyPath, "path is empty (no segments)"),
             (PathError::NoRoot, "document has no root to descend into"),
             (
-                PathError::TypeMismatch { at: "a".into() },
+                PathError::RootNotMapping,
+                "document root is not a mapping",
+            ),
+            (
+                PathError::NotAContainer { at: "a".into() },
                 "path segment \"a\" is not a container",
+            ),
+            (
+                PathError::TypeMismatch { at: "a".into() },
+                "path segment \"a\" has the wrong container type",
+            ),
+            (
+                PathError::IndexRemoval { at: "[1]".into() },
+                "removing sequence element \"[1]\" by index is not supported",
             ),
             (
                 PathError::NotFound { at: "a".into() },

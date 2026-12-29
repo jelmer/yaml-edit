@@ -59,15 +59,16 @@ pub(super) fn remove_path_impl(
     // container lookup below sees the anchored mapping.
     let holder = holder.unwrap_or(seg);
     let root = resolve_for_read(root, holder, policy)?;
-    let mapping = root.mapping_content().ok_or_else(|| {
-        // A numeric segment on a mapping is a stringified key; on a
-        // sequence, index removal is unsupported.
-        let index_on_sequence =
-            matches!(seg, PathSegment::Index(_)) && root.sequence_content().is_some();
-        PathError::TypeMismatch {
-            at: segment_display(if index_on_sequence { seg } else { holder }),
-        }
-    })?;
+    // A numeric segment on a mapping is a stringified key. On a sequence,
+    // index removal is unsupported, and that is not a type mismatch.
+    if matches!(seg, PathSegment::Index(_)) && root.sequence_content().is_some() {
+        return Err(PathError::IndexRemoval {
+            at: segment_display(seg),
+        });
+    }
+    let mapping = root
+        .mapping_content()
+        .ok_or_else(|| super::wrong_value(&root, segment_display(holder)))?;
     let key = segment_key(seg);
     take_value(&mapping, key.as_str())
         .or_else(|| take_value(&mapping, &spelled_key(mapping.keys(), &key)?))
@@ -115,7 +116,7 @@ fn set_path_on_node<V: crate::AsYaml>(
     } else if let Some(seq) = node.sequence_content() {
         set_path_on_sequence(&seq, segments, value, policy)
     } else {
-        Err(PathError::TypeMismatch {
+        Err(PathError::NotAContainer {
             at: segment_display(via),
         })
     }
@@ -242,10 +243,16 @@ fn set_path_in_slot<K: crate::AsYaml + Copy, V: crate::AsYaml>(
         return Ok(());
     }
     let (at, rest) = (&segments[0], &segments[1..]);
-    let mismatch = || PathError::TypeMismatch {
-        at: segment_display(at),
-    };
+    let at_text = segment_display(at);
     let existing = slot.get();
+    let mismatch = || {
+        existing
+            .as_ref()
+            .map(|node| super::wrong_value(node, at_text.clone()))
+            .unwrap_or(PathError::NotAContainer {
+                at: at_text.clone(),
+            })
+    };
 
     // An intermediate alias: either refuse, follow it into the anchored
     // node, or replace it here with an anchor-free copy and continue in

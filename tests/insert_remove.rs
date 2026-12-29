@@ -463,6 +463,67 @@ fn clear_top_level_mapping() {
     check_edit("!t\nb: 2", clear, "!t\n{}");
 }
 
+/// The file still holds a recovered token, so a clean round-trip is the
+/// wrong check. The text and the tree must be what the parser rebuilds.
+fn assert_recovered_text(file: &YamlFile, expected: &str) {
+    assert_eq!(file.to_string(), expected);
+    let (reparsed, errors) = YamlFile::from_str_relaxed(expected);
+    assert!(!errors.is_empty(), "{expected:?}");
+    assert_eq!(
+        yaml_edit::debug::shape_to_string(file.syntax()),
+        yaml_edit::debug::shape_to_string(reparsed.syntax()),
+        "{expected:?}"
+    );
+    if let Err(err) = yaml_edit::debug::validate_tree(file.syntax()) {
+        panic!("CST invariant violated: {err}\n---\n{expected}\n---");
+    }
+}
+
+/// A stray key token is an ERROR node inside the mapping. Clearing, or
+/// removing the last real entry, leaves an empty mapping and keeps the
+/// token after the document.
+#[test]
+fn clear_mapping_with_stray_key_token() {
+    let (file, errors) = YamlFile::from_str_relaxed("a: 1\n|: 2\n");
+    assert!(!errors.is_empty());
+    file.documents()
+        .next()
+        .unwrap()
+        .as_mapping()
+        .unwrap()
+        .clear();
+    assert_recovered_text(&file, "{}\n|\n");
+
+    let (file, errors) = YamlFile::from_str_relaxed("k:\n  a: 1\n  |: 2\n");
+    assert!(!errors.is_empty());
+    file.documents()
+        .next()
+        .unwrap()
+        .as_mapping()
+        .unwrap()
+        .get_mapping("k")
+        .unwrap()
+        .clear();
+    assert_recovered_text(&file, "k: {}\n|\n");
+
+    let (file, errors) = YamlFile::from_str_relaxed("a: 1\n]: 2\n");
+    assert!(!errors.is_empty());
+    file.documents()
+        .next()
+        .unwrap()
+        .as_mapping()
+        .unwrap()
+        .clear();
+    assert_recovered_text(&file, "{}\n]\n");
+
+    let (file, errors) = YamlFile::from_str_relaxed("a: 1\n|: 2\n");
+    assert!(!errors.is_empty());
+    let mapping = file.documents().next().unwrap().as_mapping().unwrap();
+    assert!(mapping.remove("a").is_some());
+    assert!(mapping.remove(ScalarValue::null()).is_some());
+    assert_recovered_text(&file, "{}\n|\n");
+}
+
 #[test]
 fn clear_mapping_in_sequence_item() {
     let clear = |d: &Document| {

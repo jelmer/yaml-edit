@@ -43,6 +43,7 @@ pub(crate) fn render_empty(collection: &SyntaxNode, line_break: Option<&str>) {
     {
         return;
     }
+    lift_stray_errors(collection, line_break);
     let parent = outer_node(collection).parent();
     assert!(
         !in_collection(collection) || !has_child_token(collection, |k| k == SyntaxKind::COMMENT),
@@ -85,6 +86,38 @@ fn brackets(kind: SyntaxKind) -> Option<((SyntaxKind, &'static str), (SyntaxKind
         )),
         _ => None,
     }
+}
+
+/// Move a recovered stray token onto the file root. Once the collection
+/// is `{}` or `[]`, the parser keeps that token after the document.
+fn lift_stray_errors(collection: &SyntaxNode, line_break: Option<&str>) {
+    let errors: Vec<_> = collection
+        .children()
+        .filter(|n| n.kind() == SyntaxKind::ERROR)
+        .collect();
+    if errors.is_empty() {
+        return;
+    }
+    let Some(root) = collection.ancestors().last() else {
+        return;
+    };
+    if root.kind() != SyntaxKind::ROOT {
+        return;
+    }
+    let newline = line_break.unwrap_or("\n");
+    for error in &errors {
+        let terminated = error
+            .last_token()
+            .is_some_and(|token| token.kind() == SyntaxKind::NEWLINE);
+        if !terminated {
+            append_children(
+                error,
+                vec![fresh_token(SyntaxKind::NEWLINE, newline).into()],
+            );
+        }
+        error.detach();
+    }
+    append_children(&root, errors.into_iter().map(Into::into).collect());
 }
 
 /// Replace the contents of the drained `collection` with flow-empty

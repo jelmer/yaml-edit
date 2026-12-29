@@ -18,7 +18,19 @@ use std::collections::hash_map::{Entry, HashMap};
 fn key_identity(
     key: &YamlNode,
     registry: Option<&AnchorRegistry>,
+    expanding: &[SyntaxNode],
+    nodes: &mut usize,
 ) -> Result<NodeIdentity, ResolveError> {
+    // A key such as `? *a` is expanded again by `node_identity`, which has
+    // no budget of its own. Expand it here first so that walk only runs
+    // for a key that already fit.
+    if registry.is_some() && contains_alias(key.syntax()) {
+        let mut nested = expanding.to_vec();
+        if nested.is_empty() {
+            nested.push(key.syntax().clone());
+        }
+        resolved_value(key.clone(), registry, &mut nested, nodes)?;
+    }
     crate::as_yaml::key_identity(key, registry).map_err(|e| match (registry, e) {
         (None, AliasError::Undefined { alias }) => ResolveError::UnresolvedAlias { alias },
         (_, e) => e.into(),
@@ -51,6 +63,34 @@ fn alias_target<'r>(
     Ok((registry, target.clone(), node))
 }
 
+fn charge(nodes: &mut usize) -> Result<(), ResolveError> {
+    *nodes += 1;
+    if *nodes > crate::MAX_ALIAS_FOLLOWS {
+        Err(ResolveError::ExpansionLimit {
+            limit: crate::MAX_ALIAS_FOLLOWS,
+        })
+    } else {
+        Ok(())
+    }
+}
+
+fn too_deep(expanding: &[SyntaxNode]) -> Result<(), ResolveError> {
+    if expanding.len() >= crate::MAX_ALIAS_DEPTH {
+        Err(ResolveError::ExpansionDepth {
+            limit: crate::MAX_ALIAS_DEPTH,
+        })
+    } else {
+        Ok(())
+    }
+}
+
+fn contains_alias(node: &SyntaxNode) -> bool {
+    node.kind() == SyntaxKind::ALIAS
+        || node
+            .descendants()
+            .any(|child| child.kind() == SyntaxKind::ALIAS)
+}
+
 /// Apply merge keys to create a new merged mapping (returns BTreeMap for YamlValue::Mapping)
 ///
 /// Direct keys win over merged ones, and merge sources are taken in the
@@ -62,17 +102,6 @@ fn alias_target<'r>(
 /// form, such as `1` and `'1'`, are a [`ResolveError::KeyCollision`].
 /// Without a registry, `<<` is an ordinary key and an alias key is a
 /// [`ResolveError::UnresolvedAlias`].
-fn note_alias(follows: &mut usize) -> Result<(), ResolveError> {
-    *follows += 1;
-    if *follows > crate::MAX_ALIAS_FOLLOWS {
-        Err(ResolveError::ExpansionLimit {
-            limit: crate::MAX_ALIAS_FOLLOWS,
-        })
-    } else {
-        Ok(())
-    }
-}
-
 fn apply_merge_keys(
     mapping: &crate::yaml::Mapping,
     registry: Option<&AnchorRegistry>,
@@ -86,35 +115,48 @@ fn apply_merge_keys(
         None => Vec::new(),
     };
     for source in std::iter::once(mapping).chain(&sources) {
-        // The identities of the keys of this mapping, and the keys as
-        // written.
-        let mut own_keys: HashMap<NodeIdentity, YamlNode> = HashMap::new();
-        for (key, value) in source.iter() {
-            check_single_node_in_parent(key.syntax())?;
-            if registry.is_some() && is_merge_key(&key) {
-                continue;
-            }
-            let identity = key_identity(&key, registry)?;
-            match own_keys.entry(identity.clone()) {
-                Entry::Occupied(first) => {
-                    return Err(ResolveError::DuplicateKey {
-                        first: first.get().to_string(),
-                        second: key.to_string(),
-                    });
-                }
-                Entry::Vacant(slot) => {
-                    slot.insert(key.clone());
-                }
-            }
-            // An earlier mapping, the base or a merged one, shadows this key.
-            if seen.by_identity.contains_key(&identity) {
-                continue;
-            }
-            let key_str = seen.record(identity, key)?;
-            if let Some(yaml_value) = resolved_value(value, registry, expanding, follows)? {
-                merged_pairs.insert(key_str, yaml_value);
-            }
+        // Nodes copied in from a merge are expansion, same as an alias.
+        // The base mapping's own keys are not.
+        let inherited = source.syntax() != mapping.syntax();
+        if inherited {
+            expanding.push(source.syntax().clone());
         }
+        let built = (|| -> Result<(), ResolveError> {
+            // The identities of the keys of this mapping, and the keys as
+            // written.
+            let mut own_keys: HashMap<NodeIdentity, YamlNode> = HashMap::new();
+            for (key, value) in source.iter() {
+                check_single_node_in_parent(key.syntax())?;
+                if registry.is_some() && is_merge_key(&key) {
+                    continue;
+                }
+                let identity = key_identity(&key, registry, expanding, follows)?;
+                match own_keys.entry(identity.clone()) {
+                    Entry::Occupied(first) => {
+                        return Err(ResolveError::DuplicateKey {
+                            first: first.get().to_string(),
+                            second: key.to_string(),
+                        });
+                    }
+                    Entry::Vacant(slot) => {
+                        slot.insert(key.clone());
+                    }
+                }
+                // An earlier mapping, the base or a merged one, shadows this key.
+                if seen.by_identity.contains_key(&identity) {
+                    continue;
+                }
+                let key_str = seen.record(identity, key)?;
+                if let Some(yaml_value) = resolved_value(value, registry, expanding, follows)? {
+                    merged_pairs.insert(key_str, yaml_value);
+                }
+            }
+            Ok(())
+        })();
+        if inherited {
+            expanding.pop();
+        }
+        built?;
     }
     Ok(merged_pairs)
 }
@@ -177,9 +219,13 @@ pub(crate) fn resolved_value(
     follows: &mut usize,
 ) -> Result<Option<YamlValue>, ResolveError> {
     check_single_node_in_parent(node.syntax())?;
+    // Alias-free documents never push `expanding`, so they are not charged.
+    if !expanding.is_empty() {
+        charge(follows)?;
+    }
     match node {
         YamlNode::Alias(alias) => {
-            note_alias(follows)?;
+            too_deep(expanding)?;
             let (registry, target, target_node) = alias_target(&alias, registry, expanding)?;
             expanding.push(target);
             let value = resolved_value(target_node, Some(registry), expanding, follows);
@@ -253,7 +299,7 @@ fn resolved_tagged_alias(
     expanding: &mut Vec<SyntaxNode>,
     follows: &mut usize,
 ) -> Result<Option<YamlValue>, ResolveError> {
-    note_alias(follows)?;
+    too_deep(expanding)?;
     let (registry, target, target_node) = alias_target(alias, registry, expanding)?;
     expanding.push(target);
     let value = match target_node {
@@ -350,7 +396,7 @@ fn resolved_set(
                 member: member.to_string(),
             });
         };
-        let identity = key_identity(&member, registry)?;
+        let identity = key_identity(&member, registry, expanding, follows)?;
         members.insert(seen.record(identity, member)?);
     }
     Ok(members)
@@ -395,7 +441,7 @@ fn resolved_pairs(
         })?;
         if tag.resolved == crate::tag::OMAP {
             let key = pair_key(&tag.written, &item, registry)?;
-            seen.record(key_identity(&key, registry)?, key)?;
+            seen.record(key_identity(&key, registry, expanding, follows)?, key)?;
         }
         pairs.extend(entries);
     }

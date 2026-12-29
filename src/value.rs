@@ -136,10 +136,11 @@ impl YamlValue {
     /// type that YAML 1.2 does not define, but are still widely used.
     /// An empty document is null.
     ///
-    /// Fails if an alias is undefined or recursive, following aliases would
-    /// pass [`MAX_ALIAS_FOLLOWS`](crate::MAX_ALIAS_FOLLOWS), a merge key
-    /// operand is not a mapping, or on other content [`YamlValue::cast`]
-    /// reports.
+    /// Fails if an alias is undefined or recursive, expanding an alias or a
+    /// merge would build more than
+    /// [`MAX_ALIAS_FOLLOWS`](crate::MAX_ALIAS_FOLLOWS) nodes or nest deeper
+    /// than [`MAX_ALIAS_DEPTH`](crate::MAX_ALIAS_DEPTH), a merge key operand
+    /// is not a mapping, or on other content [`YamlValue::cast`] reports.
     ///
     /// [`DocumentResolvedExt::get_resolved`]: crate::anchor_resolution::DocumentResolvedExt::get_resolved
     pub fn from_document(

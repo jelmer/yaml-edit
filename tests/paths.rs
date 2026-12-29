@@ -70,7 +70,7 @@ fn remove_path_on_scalar_root_is_a_type_mismatch() {
     for source in ["42\n", "!!str x\n"] {
         let doc = Document::from_str(source).unwrap();
         for (path, at) in [("a", "a"), ("[0]", "[0]"), ("a.b", "a")] {
-            let expected = Err(PathError::TypeMismatch { at: at.to_string() });
+            let expected = Err(PathError::NotAContainer { at: at.to_string() });
             assert_eq!(doc.try_remove_path(path), expected, "{source:?} {path:?}");
             assert_eq!(
                 doc.try_get_path(path).map(|_| ()),
@@ -172,7 +172,7 @@ fn get_path_missing() {
     // `name` is a scalar, `.nested` tries to descend into it.
     assert!(matches!(
         yaml.try_get_path("name.nested"),
-        Err(PathError::TypeMismatch { .. })
+        Err(PathError::NotAContainer { .. })
     ));
     assert_eq!(yaml.try_get_path(""), Err(PathError::EmptyPath));
 }
@@ -346,7 +346,7 @@ fn set_path_does_not_replace_block_scalar() {
         let err = doc.try_set_path(path, "x").unwrap_err();
         assert_cst_ok(&doc);
         assert!(
-            matches!(err, PathError::TypeMismatch { .. }),
+            matches!(err, PathError::NotAContainer { .. }),
             "{:?}: {:?}",
             yaml,
             err
@@ -553,11 +553,11 @@ fn path_does_not_descend_into_tagged_scalar() {
     let doc = Document::from_str(original).unwrap();
     assert!(matches!(
         doc.try_get_path("config.a"),
-        Err(PathError::TypeMismatch { .. })
+        Err(PathError::NotAContainer { .. })
     ));
     assert!(matches!(
         doc.try_set_path("config.a", 1),
-        Err(PathError::TypeMismatch { .. })
+        Err(PathError::NotAContainer { .. })
     ));
     assert_cst_ok(&doc);
     assert_eq!(doc.to_string(), original);
@@ -575,7 +575,7 @@ fn set_path_does_not_replace_null_lookalike_strings() {
         let doc = Document::from_str(original).unwrap();
         assert_eq!(
             doc.try_set_path("a.b", "v"),
-            Err(PathError::TypeMismatch { at: "a".into() }),
+            Err(PathError::NotAContainer { at: "a".into() }),
             "{original:?}"
         );
         assert_eq!(doc.to_string(), original);
@@ -585,7 +585,7 @@ fn set_path_does_not_replace_null_lookalike_strings() {
         let doc = Document::from_str(original).unwrap();
         assert_eq!(
             doc.try_set_path("items[0].b", "v"),
-            Err(PathError::TypeMismatch { at: "[0]".into() }),
+            Err(PathError::NotAContainer { at: "[0]".into() }),
             "{original:?}"
         );
         assert_eq!(doc.to_string(), original);
@@ -1050,14 +1050,14 @@ fn set_path_through_alias_to_tagged_collection() {
 
 #[test]
 fn set_path_expand_failure_leaves_document_alone() {
-    let mismatch = |at: &str| Err(PathError::TypeMismatch { at: at.to_string() });
+    let scalar = |at: &str| Err(PathError::NotAContainer { at: at.to_string() });
     for (src, path, err) in [
-        ("a: &x 1\nb: *x\n", "b.k", mismatch("b")),
-        ("a: &x 1\nb: *x\n", "b[0]", mismatch("b")),
-        ("s:\n  - &x 1\n  - *x\n", "s[1].k", mismatch("[1]")),
-        ("s:\n  - &x 1\n  - *x\n", "s[1][0]", mismatch("[1]")),
-        ("a: &x {k: 1}\nb: *x\n", "b.k.j", mismatch("k")),
-        ("s:\n  - &x {k: 1}\n  - *x\n", "s[1].k.j", mismatch("k")),
+        ("a: &x 1\nb: *x\n", "b.k", scalar("b")),
+        ("a: &x 1\nb: *x\n", "b[0]", scalar("b")),
+        ("s:\n  - &x 1\n  - *x\n", "s[1].k", scalar("[1]")),
+        ("s:\n  - &x 1\n  - *x\n", "s[1][0]", scalar("[1]")),
+        ("a: &x {k: 1}\nb: *x\n", "b.k.j", scalar("k")),
+        ("s:\n  - &x {k: 1}\n  - *x\n", "s[1].k.j", scalar("k")),
         (
             "a: &x {k: 1, m: *y}\nb: *x\n",
             "b.m.j",
@@ -1078,14 +1078,15 @@ fn set_path_expand_failure_leaves_document_alone() {
 #[test]
 fn errors_name_the_segment_holding_the_value() {
     let doc = Document::from_str("x: &x {a: 1}\nfoo: 1\ns: [a]\nb: *x\nu: *nope\n").unwrap();
+    let scalar = |at: &str| PathError::NotAContainer { at: at.to_string() };
     let mismatch = |at: &str| PathError::TypeMismatch { at: at.to_string() };
     for (path, expected) in [
-        ("foo.bar", mismatch("foo")),
-        ("foo.bar.baz", mismatch("foo")),
-        ("foo[0]", mismatch("foo")),
+        ("foo.bar", scalar("foo")),
+        ("foo.bar.baz", scalar("foo")),
+        ("foo[0]", scalar("foo")),
         ("s.k", mismatch("s")),
-        ("s[0].k", mismatch("[0]")),
-        ("s[0][0]", mismatch("[0]")),
+        ("s[0].k", scalar("[0]")),
+        ("s[0][0]", scalar("[0]")),
         (
             "b.a",
             PathError::AliasRefused {
@@ -1133,7 +1134,10 @@ fn errors_name_the_segment_holding_the_value() {
     // At the root no segment holds the value, so the one applied to it
     // is named.
     let doc = Document::from_str("5\n").unwrap();
-    assert_eq!(doc.try_get_path("a"), Err(mismatch("a")));
+    assert_eq!(
+        doc.try_get_path("a"),
+        Err(PathError::NotAContainer { at: "a".into() })
+    );
 }
 
 #[test]
@@ -1142,19 +1146,19 @@ fn document_root_sequence_and_scalar() {
     assert_eq!(doc.try_get_path("[1]").unwrap().to_string(), "b");
     assert_eq!(
         doc.try_remove_path("[1]").map(|_| ()),
-        Err(PathError::TypeMismatch { at: "[1]".into() })
+        Err(PathError::IndexRemoval { at: "[1]".into() })
     );
-    assert_eq!(doc.try_set_path("[1]", "x"), Err(PathError::NoRoot));
+    assert_eq!(doc.try_set_path("[1]", "x"), Err(PathError::RootNotMapping));
     assert_eq!(doc.to_string(), "- a\n- b\n");
 
     let doc = Document::from_str("5\n").unwrap();
     assert_eq!(
         doc.try_get_path("a"),
-        Err(PathError::TypeMismatch { at: "a".into() })
+        Err(PathError::NotAContainer { at: "a".into() })
     );
     assert_eq!(
         doc.try_remove_path("a").map(|_| ()),
-        Err(PathError::TypeMismatch { at: "a".into() })
+        Err(PathError::NotAContainer { at: "a".into() })
     );
 
     let doc = Document::new();
@@ -1229,15 +1233,16 @@ fn set_path_creates_sequences_and_mappings_in_sequences() {
 #[test]
 fn set_path_refusals_leave_document_alone() {
     let mismatch = |at: &str| Err(PathError::TypeMismatch { at: at.to_string() });
+    let scalar = |at: &str| Err(PathError::NotAContainer { at: at.to_string() });
     for (src, path, err) in [
         ("s: [a]\n", "s.k", mismatch("s")),
-        ("s: [a]\n", "s[0].k", mismatch("[0]")),
-        ("s: [!t x]\n", "s[0][0]", mismatch("[0]")),
-        ("s: [!t x]\n", "s[0].k", mismatch("[0]")),
+        ("s: [a]\n", "s[0].k", scalar("[0]")),
+        ("s: [!t x]\n", "s[0][0]", scalar("[0]")),
+        ("s: [!t x]\n", "s[0].k", scalar("[0]")),
         ("s:\n- a\n- [b]\n", "s[1].k", mismatch("[1]")),
-        ("a: [x]\n", "a[0][0]", mismatch("[0]")),
-        ("a: !t x\n", "a.b", mismatch("a")),
-        ("a: !t x\n", "a[0]", mismatch("a")),
+        ("a: [x]\n", "a[0][0]", scalar("[0]")),
+        ("a: !t x\n", "a.b", scalar("a")),
+        ("a: !t x\n", "a[0]", scalar("a")),
         (
             "a: 1\n",
             "b[900000]",
@@ -1352,12 +1357,22 @@ fn path_error_text_names_the_real_failure() {
     let empty = Document::from_str("").unwrap();
     assert_eq!(
         empty.try_get_path("a").unwrap_err().to_string(),
-        "document has no mapping root"
+        "document has no root to descend into"
+    );
+    assert_eq!(
+        empty.try_remove_path("[0].a").unwrap_err().to_string(),
+        "document has no root to descend into"
     );
     let root = Document::from_str("[0]\n").unwrap();
     assert_eq!(
         root.try_set_path("[1]", "z").unwrap_err().to_string(),
-        "document has no mapping root"
+        "document root is not a mapping"
+    );
+    assert_eq!(root.try_get_path("[0]").unwrap().to_string(), "0");
+    let scalar = Document::from_str("foo: 1\n").unwrap();
+    assert_eq!(
+        scalar.try_get_path("foo.bar").unwrap_err().to_string(),
+        "path segment \"foo\" is not a container"
     );
     let items = Document::from_str("items:\n  - a\n").unwrap();
     assert_eq!(
@@ -1373,7 +1388,7 @@ fn path_error_text_names_the_real_failure() {
             .try_remove_path("items[0][1]")
             .unwrap_err()
             .to_string(),
-        "path segment \"[1]\" has the wrong container type"
+        "removing sequence element \"[1]\" by index is not supported"
     );
 }
 
@@ -1567,7 +1582,7 @@ fn remove_path_missing() {
     );
     assert_eq!(
         doc.try_remove_path("name.nested").map(|_| ()),
-        Err(PathError::TypeMismatch {
+        Err(PathError::NotAContainer {
             at: "name".to_string()
         })
     );

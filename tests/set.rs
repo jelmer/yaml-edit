@@ -872,11 +872,11 @@ fn set_empty_path_is_a_noop() {
 /// versions used to swallow.
 #[test]
 fn try_path_reports_specific_errors() {
-    // A document whose root is a scalar has no mapping to set paths under.
+    // A scalar root is not an empty document. The setter does not replace it.
     let doc = Document::from_str("just_a_scalar\n").unwrap();
     assert!(matches!(
         doc.try_set_path("foo", "bar"),
-        Err(PathError::NoRoot)
+        Err(PathError::RootNotMapping)
     ));
     assert_cst_ok(&doc);
 
@@ -896,13 +896,13 @@ fn try_path_reports_specific_errors() {
     let doc = Document::from_str("a: hello\n").unwrap();
     assert!(matches!(
         doc.try_get_path("a.b"),
-        Err(PathError::TypeMismatch { .. })
+        Err(PathError::NotAContainer { .. })
     ));
 
     let doc = Document::from_str("a: hello\n").unwrap();
     assert!(matches!(
         doc.try_set_path("a.b", "x"),
-        Err(PathError::TypeMismatch { .. })
+        Err(PathError::NotAContainer { .. })
     ));
     assert_cst_ok(&doc);
 

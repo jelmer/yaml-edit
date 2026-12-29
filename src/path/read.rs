@@ -105,9 +105,7 @@ pub(super) fn descend_one(
 ) -> Result<crate::as_yaml::YamlNode, PathError> {
     let holder = holder.unwrap_or(segment);
     let current = resolve_for_read(current, holder, policy)?;
-    let mismatch = || PathError::TypeMismatch {
-        at: segment_display(holder),
-    };
+    let mismatch = || super::wrong_value(&current, segment_display(holder));
     match segment {
         PathSegment::Key(key) => {
             let mapping = current.mapping_content().ok_or_else(mismatch)?;

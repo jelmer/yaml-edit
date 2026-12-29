@@ -74,7 +74,7 @@ impl YamlValue {
         node: rowan::SyntaxNode<crate::yaml::Lang>,
     ) -> Result<Option<Self>, crate::anchor_resolution::ResolveError> {
         crate::as_yaml::YamlNode::from_syntax_peeled(node).map_or(Ok(None), |node| {
-            convert::resolved_value(node, None, &mut Vec::new())
+            convert::resolved_value(node, None, &mut Vec::new(), &mut 0)
         })
     }
 
@@ -136,8 +136,11 @@ impl YamlValue {
     /// type that YAML 1.2 does not define, but are still widely used.
     /// An empty document is null.
     ///
-    /// Fails if an alias is undefined or recursive, a merge key operand is
-    /// not a mapping, or on other content [`YamlValue::cast`] reports.
+    /// Fails if an alias is undefined or recursive, expanding an alias or a
+    /// merge would build more than
+    /// [`MAX_ALIAS_FOLLOWS`](crate::MAX_ALIAS_FOLLOWS) nodes or nest deeper
+    /// than [`MAX_ALIAS_DEPTH`](crate::MAX_ALIAS_DEPTH), a merge key operand
+    /// is not a mapping, or on other content [`YamlValue::cast`] reports.
     ///
     /// [`DocumentResolvedExt::get_resolved`]: crate::anchor_resolution::DocumentResolvedExt::get_resolved
     pub fn from_document(
@@ -151,7 +154,9 @@ impl YamlValue {
             let Some(node) = crate::as_yaml::YamlNode::from_syntax_peeled(child) else {
                 continue;
             };
-            if let Some(value) = convert::resolved_value(node, Some(&registry), &mut Vec::new())? {
+            if let Some(value) =
+                convert::resolved_value(node, Some(&registry), &mut Vec::new(), &mut 0)?
+            {
                 return Ok(value);
             }
         }

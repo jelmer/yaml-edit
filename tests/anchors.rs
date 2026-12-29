@@ -2815,6 +2815,97 @@ fn get_resolved_anchored_alias_errors() {
 }
 
 #[test]
+fn branching_alias_expansion_is_bounded() {
+    let mut lines = vec!["a0: &a0 1".to_string()];
+    for i in 1..=17 {
+        lines.push(format!("a{i}: &a{i} [*a{}, *a{}]", i - 1, i - 1));
+    }
+    let doc = Document::from_str(&format!("{}\n", lines.join("\n"))).unwrap();
+    assert_eq!(
+        doc.get_resolved("a17"),
+        Err(ResolveError::ExpansionLimit {
+            limit: yaml_edit::MAX_ALIAS_FOLLOWS
+        })
+    );
+    assert_eq!(doc.get_resolved("a4"), Ok(Some(expanded_pair(4))));
+}
+
+fn expanded_pair(depth: usize) -> YamlValue {
+    let mut value = YamlValue::from(1);
+    for _ in 0..depth {
+        value = YamlValue::Sequence(vec![value.clone(), value]);
+    }
+    value
+}
+
+#[test]
+fn alias_expansion_limits_cover_the_other_entries() {
+    let mut lines = vec!["a0: &a0 1".to_string()];
+    for i in 1..=17 {
+        lines.push(format!("a{i}: &a{i} [*a{}, *a{}]", i - 1, i - 1));
+    }
+    lines.push("t: !t *a17".to_string());
+    lines.push("k: {? *a17 : 1}".to_string());
+    let yaml = format!("{}\n", lines.join("\n"));
+    let doc = Document::from_str(&yaml).unwrap();
+    let limit = ResolveError::ExpansionLimit {
+        limit: yaml_edit::MAX_ALIAS_FOLLOWS,
+    };
+    assert_eq!(doc.get_resolved("t"), Err(limit.clone()));
+    assert_eq!(doc.get_resolved("k"), Err(limit.clone()));
+    assert_eq!(YamlValue::from_document(&doc), Err(limit.clone()));
+    assert!(matches!(
+        YamlValue::parse_raw(&yaml),
+        Err(yaml_edit::YamlError::Resolve(
+            ResolveError::ExpansionLimit {
+                limit: yaml_edit::MAX_ALIAS_FOLLOWS
+            }
+        ))
+    ));
+
+    let mut merges = vec!["m0: &m0 {a: 1}".to_string()];
+    for i in 1..=17 {
+        let prev = i - 1;
+        merges.push(format!(
+            "m{i}: &m{i} {{x: {{<<: *m{prev}}}, y: {{<<: *m{prev}}}}}"
+        ));
+    }
+    let merged = Document::from_str(&format!("{}\n", merges.join("\n"))).unwrap();
+    assert_eq!(merged.get_resolved("m17"), Err(limit.clone()));
+
+    let mut wide = String::from("a: &a [");
+    wide.push_str(
+        &(0..1000)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(","),
+    );
+    wide.push_str("]\n");
+    for i in 0..200 {
+        wide.push_str(&format!("r{i}: *a\n"));
+    }
+    let wide_doc = Document::from_str(&wide).unwrap();
+    assert_eq!(YamlValue::from_document(&wide_doc), Err(limit));
+
+    let mut chain = String::from("a0: &a0 1\n");
+    for i in 1..=10 {
+        chain.push_str(&format!("a{i}: &a{i} *a{}\n", i - 1));
+    }
+    let short = Document::from_str(&chain).unwrap();
+    assert_eq!(short.get_resolved("a10"), Ok(Some(YamlValue::from(1))));
+    for i in 11..=300 {
+        chain.push_str(&format!("a{i}: &a{i} *a{}\n", i - 1));
+    }
+    let deep = Document::from_str(&chain).unwrap();
+    assert_eq!(
+        deep.get_resolved("a300"),
+        Err(ResolveError::ExpansionDepth {
+            limit: yaml_edit::MAX_ALIAS_DEPTH
+        })
+    );
+}
+
+#[test]
 fn resolve_error_display() {
     assert_eq!(
         ResolveError::InvalidSetMember {
@@ -2899,6 +2990,14 @@ fn resolve_error_display_all_variants() {
             (
                 ResolveError::ExtraNode { node: s("x") },
                 "node \"x\" follows another in the same place",
+            ),
+            (
+                ResolveError::ExpansionLimit { limit: 4 },
+                "alias expansion exceeded 4 nodes",
+            ),
+            (
+                ResolveError::ExpansionDepth { limit: 4 },
+                "alias expansion nested deeper than 4",
             ),
         ] {
             assert_eq!(error.to_string(), text);

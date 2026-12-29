@@ -56,6 +56,20 @@ use crate::yaml::SyntaxNode;
 use rowan::ast::AstNode;
 use std::collections::HashMap;
 
+/// How many nodes one [`YamlValue`] conversion may build while expanding
+/// an alias or a merge.
+///
+/// A document that does not expand aliases is not counted. A chain where
+/// each anchor holds two aliases to the previous one is.
+pub const MAX_ALIAS_FOLLOWS: usize = 100_000;
+
+/// How deep alias and merge expansion may nest.
+///
+/// The same bound as the parser's flow nesting limit. A straight chain
+/// `a1: &a1 *a0`, `a2: &a2 *a1`, ... never branches, so the node budget
+/// does not stop it, and each step adds a call.
+pub const MAX_ALIAS_DEPTH: usize = 256;
+
 /// An error resolving aliases or merge keys, or converting a node to a
 /// [`YamlValue`] that cannot hold it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +162,24 @@ pub enum ResolveError {
         /// The source text of the node after the first.
         node: String,
     },
+    /// Following aliases or merge keys would build more nodes than
+    /// [`MAX_ALIAS_FOLLOWS`].
+    ///
+    /// A chain of aliases that branches, such as each anchor holding two
+    /// aliases to the previous one, otherwise copies an exponential tree.
+    /// One wide anchor named many times does the same.
+    ExpansionLimit {
+        /// The number of nodes a conversion may build while expanding.
+        limit: usize,
+    },
+    /// Alias or merge expansion nested deeper than [`MAX_ALIAS_DEPTH`].
+    ///
+    /// A straight chain of aliases does not build many nodes, but each
+    /// step adds a call.
+    ExpansionDepth {
+        /// The deepest nesting a conversion may reach.
+        limit: usize,
+    },
 }
 
 impl std::fmt::Display for ResolveError {
@@ -198,6 +230,12 @@ impl std::fmt::Display for ResolveError {
             }
             ResolveError::ExtraNode { node } => {
                 write!(f, "node {node:?} follows another in the same place")
+            }
+            ResolveError::ExpansionLimit { limit } => {
+                write!(f, "alias expansion exceeded {limit} nodes")
+            }
+            ResolveError::ExpansionDepth { limit } => {
+                write!(f, "alias expansion nested deeper than {limit}")
             }
         }
     }
@@ -450,7 +488,10 @@ pub trait DocumentResolvedExt {
     /// such key, and an error if the value contains an undefined or
     /// recursive alias, an invalid merge key, a mapping with the same key
     /// twice, or distinct keys that have the same string form, such as `1`
-    /// and `'1'`.
+    /// and `'1'`. Building more than [`MAX_ALIAS_FOLLOWS`] nodes while
+    /// expanding an alias or a merge fails with
+    /// [`ResolveError::ExpansionLimit`]. Nesting deeper than
+    /// [`MAX_ALIAS_DEPTH`] fails with [`ResolveError::ExpansionDepth`].
     ///
     /// Resolution is read-only. To write a merge or alias back, pass a mapping
     /// that already contains `<<: *name` (or an alias node) to
@@ -492,7 +533,7 @@ impl DocumentResolvedExt for crate::yaml::Document {
             return Ok(None);
         };
         let registry = self.build_anchor_registry();
-        crate::value::convert::resolved_value(node, Some(&registry), &mut Vec::new())
+        crate::value::convert::resolved_value(node, Some(&registry), &mut Vec::new(), &mut 0)
     }
 
     fn build_anchor_registry(&self) -> AnchorRegistry {

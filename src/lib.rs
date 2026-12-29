@@ -178,7 +178,7 @@ pub mod anchor_resolution;
 #[doc(inline)]
 pub use anchor_resolution::{
     AnchorRegistry, DocumentMergedExt, DocumentResolvedExt, MappingMergedExt, MergedMapping,
-    MergedView, ResolveError,
+    MergedView, ResolveError, MAX_ALIAS_DEPTH, MAX_ALIAS_FOLLOWS,
 };
 pub mod mapping_view;
 #[doc(inline)]
